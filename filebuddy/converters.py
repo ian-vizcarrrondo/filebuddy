@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 # ---------------------------------------------------------------------------
@@ -244,18 +245,18 @@ def convert_office(src: Path, out_dir: Path, target: str, opts: dict) -> list[Pa
             "Office files need LibreOffice (free) for this conversion. "
             "Install it from libreoffice.org and try again."
         )
-    tmp = out_dir / ".filebuddy_tmp"
-    tmp.mkdir(exist_ok=True)
-    subprocess.run(
-        [soffice, "--headless", "--convert-to", target, "--outdir", str(tmp), str(src)],
-        check=True, capture_output=True, timeout=300,
-    )
-    produced = list(tmp.glob(f"{src.stem}.{target}"))
-    if not produced:
-        raise ConversionError("LibreOffice didn't produce an output file.")
-    out = unique_path(out_dir, src.stem, target)
-    shutil.move(str(produced[0]), out)
-    shutil.rmtree(tmp, ignore_errors=True)
+    # Isolate concurrent jobs and always clean up, including failed conversions.
+    with tempfile.TemporaryDirectory(prefix=".filebuddy_", dir=out_dir) as tmp_name:
+        tmp = Path(tmp_name)
+        subprocess.run(
+            [soffice, "--headless", "--convert-to", target, "--outdir", str(tmp), str(src)],
+            check=True, capture_output=True, timeout=300,
+        )
+        produced = tmp / f"{src.stem}.{target}"
+        if not produced.is_file():
+            raise ConversionError("LibreOffice didn't produce an output file.")
+        out = unique_path(out_dir, src.stem, target)
+        shutil.move(str(produced), out)
     return [out]
 
 
