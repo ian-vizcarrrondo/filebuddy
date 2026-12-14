@@ -422,10 +422,14 @@ def convert(src: str | Path, out_dir: str | Path, target: str, opts: dict | None
             f'"{src.name}" is not available at the dropped location. '
             "If it is in OneDrive, wait for it to finish syncing, then try again."
         )
-    out_dir.mkdir(parents=True, exist_ok=True)
     cat = category_of(src)
+    if cat == "unknown":
+        raise ConversionError(f"File Buddy doesn't know .{ext_of(src)} files yet.")
+    if target not in targets_for(src):
+        raise ConversionError(f".{ext_of(src)} can't be turned into .{target}")
+    out_dir.mkdir(parents=True, exist_ok=True)
 
-    if target.startswith("stl (relief"):
+    if target in IMAGE_3D_TARGETS:
         from .image3d import image_to_relief_stl
 
         return [image_to_relief_stl(src, out_dir, opts)]
@@ -437,8 +441,6 @@ def convert(src: str | Path, out_dir: str | Path, target: str, opts: dict | None
     }.get(cat)
     if fn is None:
         raise ConversionError(f"File Buddy doesn't know .{ext_of(src)} files yet.")
-    if target not in targets_for(src):
-        raise ConversionError(f".{ext_of(src)} can't be turned into .{target}")
     return fn(src, out_dir, target, opts)
 
 
@@ -448,3 +450,4 @@ if __name__ == "__main__":  # tiny CLI: python -m filebuddy.converters in.pdf pn
         sys.exit(1)
     res = convert(sys.argv[1], sys.argv[3] if len(sys.argv) > 3 else Path(sys.argv[1]).parent, sys.argv[2])
     print(json.dumps([str(r) for r in res], indent=2))
+
