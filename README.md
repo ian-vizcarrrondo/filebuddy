@@ -66,3 +66,15 @@ File Buddy is available under the [PolyForm Noncommercial License 1.0.0](./LICEN
 - `filebuddy/image3d.py` - photo-to-3D engines + mesh cleanup
 - `engines/` - local AI engine gets installed here. `shims/torchmcubes.py` lets it run without needing a C++ compiler.
 - Settings are saved in `~/.filebuddy/settings.json`
+
+## Conversion validation and tests
+
+Unsupported input/target combinations are rejected before creating an output folder. Relief/lithophane conversion accepts image inputs and the exact target listed by File Buddy.
+
+Run the dispatcher regression tests without installing optional conversion engines:
+
+```sh
+python -m unittest discover -s tests -p test_dispatcher.py -v
+```
+
+These tests use temporary files and a stub relief engine; they do not verify desktop UI behavior or generated 3D geometry.
