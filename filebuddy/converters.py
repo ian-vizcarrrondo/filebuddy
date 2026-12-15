@@ -7,6 +7,7 @@ type can be turned into.
 """
 from __future__ import annotations
 
+import html
 import json
 import os
 import shutil
@@ -164,45 +165,51 @@ def convert_pdf(src: Path, out_dir: Path, target: str, opts: dict) -> list[Path]
 
     doc = fitz.open(src)
     outs: list[Path] = []
-    if target in {"png", "jpg", "webp", "tiff"}:
-        dpi = int(opts.get("dpi", 200))
-        multi = doc.page_count > 1
-        for i, page in enumerate(doc):
-            pix = page.get_pixmap(dpi=dpi, alpha=False)
-            stem = f"{src.stem}_page{i + 1:03d}" if multi else src.stem
-            out = unique_path(out_dir, stem, target)
-            if target == "png":
-                pix.save(out)
-            else:
-                from PIL import Image
-
-                im = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
-                if target == "jpg":
-                    im.save(out, "JPEG", quality=int(opts.get("quality", 92)))
-                else:
-                    im.save(out, target.upper())
-            outs.append(out)
-    elif target == "txt":
-        out = unique_path(out_dir, src.stem, "txt")
-        text = "\n\n".join(f"----- Page {i + 1} -----\n{p.get_text()}" for i, p in enumerate(doc))
-        out.write_text(text, encoding="utf-8")
-        outs.append(out)
-    elif target == "html":
-        out = unique_path(out_dir, src.stem, "html")
-        body = "\n".join(p.get_text("html") for p in doc)
-        out.write_text(f"<!doctype html><meta charset='utf-8'><title>{src.stem}</title>\n{body}", encoding="utf-8")
-        outs.append(out)
-    elif target == "docx":
+    if target == "docx":
         doc.close()
         from pdf2docx import Converter
 
         out = unique_path(out_dir, src.stem, "docx")
         cv = Converter(str(src))
-        cv.convert(str(out))
-        cv.close()
-        outs.append(out)
-    else:
-        raise ConversionError(f"PDF -> {target} not supported")
+        try:
+            cv.convert(str(out))
+        finally:
+            cv.close()
+        return [out]
+
+    try:
+        if target in {"png", "jpg", "webp", "tiff"}:
+            dpi = int(opts.get("dpi", 200))
+            multi = doc.page_count > 1
+            for i, page in enumerate(doc):
+                pix = page.get_pixmap(dpi=dpi, alpha=False)
+                stem = f"{src.stem}_page{i + 1:03d}" if multi else src.stem
+                out = unique_path(out_dir, stem, target)
+                if target == "png":
+                    pix.save(out)
+                else:
+                    from PIL import Image
+
+                    im = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+                    if target == "jpg":
+                        im.save(out, "JPEG", quality=int(opts.get("quality", 92)))
+                    else:
+                        im.save(out, target.upper())
+                outs.append(out)
+        elif target == "txt":
+            out = unique_path(out_dir, src.stem, "txt")
+            text = "\n\n".join(f"----- Page {i + 1} -----\n{p.get_text()}" for i, p in enumerate(doc))
+            out.write_text(text, encoding="utf-8")
+            outs.append(out)
+        elif target == "html":
+            out = unique_path(out_dir, src.stem, "html")
+            body = "\n".join(p.get_text("html") for p in doc)
+            out.write_text(f"<!doctype html><meta charset='utf-8'><title>{html.escape(src.stem)}</title>\n{body}", encoding="utf-8")
+            outs.append(out)
+        else:
+            raise ConversionError(f"PDF -> {target} not supported")
+    finally:
+        doc.close()
     return outs
 
 
@@ -273,12 +280,10 @@ def convert_text(src: Path, out_dir: Path, target: str, opts: dict) -> list[Path
 
             body = markdown.markdown(raw, extensions=["tables", "fenced_code"])
         else:
-            import html
-
             body = f"<pre style='white-space:pre-wrap;font-family:inherit'>{html.escape(raw)}</pre>"
         return (
             "<!doctype html><html><head><meta charset='utf-8'>"
-            f"<title>{src.stem}</title><style>body{{font-family:Arial,sans-serif;"
+            f"<title>{html.escape(src.stem)}</title><style>body{{font-family:Arial,sans-serif;"
             "max-width:800px;margin:40px auto;line-height:1.5}</style></head>"
             f"<body>{body}</body></html>"
         )
@@ -292,15 +297,17 @@ def convert_text(src: Path, out_dir: Path, target: str, opts: dict) -> list[Path
 
         story = fitz.Story(html=to_html())
         writer = fitz.DocumentWriter(str(out))
-        rect = fitz.paper_rect("letter")
-        where = rect + (54, 54, -54, -54)
-        more = True
-        while more:
-            dev = writer.begin_page(rect)
-            more, _ = story.place(where)
-            story.draw(dev)
-            writer.end_page()
-        writer.close()
+        try:
+            rect = fitz.paper_rect("letter")
+            where = rect + (54, 54, -54, -54)
+            more = True
+            while more:
+                dev = writer.begin_page(rect)
+                more, _ = story.place(where)
+                story.draw(dev)
+                writer.end_page()
+        finally:
+            writer.close()
     elif target == "docx":
         import docx
 
@@ -357,7 +364,8 @@ def ffmpeg_exe() -> str:
 
 def convert_media(src: Path, out_dir: Path, target: str, opts: dict) -> list[Path]:
     out = unique_path(out_dir, src.stem, target)
-    cmd = [ffmpeg_exe(), "-y", "-hide_banner", "-loglevel", "error", "-i", str(src)]
+    # Refuse files created after unique_path() and never wait for console input.
+    cmd = [ffmpeg_exe(), "-n", "-nostdin", "-hide_banner", "-loglevel", "error", "-i", str(src)]
     if target == "gif":
         fps = int(opts.get("gif_fps", 12))
         width = int(opts.get("gif_width", 480))
@@ -377,7 +385,7 @@ def convert_media(src: Path, out_dir: Path, target: str, opts: dict) -> list[Pat
     elif target == "avi":
         cmd += ["-c:v", "mpeg4", "-q:v", "3", "-c:a", "libmp3lame"]
     cmd.append(str(out))
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    r = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
     if r.returncode != 0:
         raise ConversionError(r.stderr.strip()[-500:] or "ffmpeg failed")
     return [out]
@@ -448,3 +456,4 @@ if __name__ == "__main__":  # tiny CLI: python -m filebuddy.converters in.pdf pn
         sys.exit(1)
     res = convert(sys.argv[1], sys.argv[3] if len(sys.argv) > 3 else Path(sys.argv[1]).parent, sys.argv[2])
     print(json.dumps([str(r) for r in res], indent=2))
+
