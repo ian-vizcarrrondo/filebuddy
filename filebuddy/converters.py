@@ -364,7 +364,8 @@ def ffmpeg_exe() -> str:
 
 def convert_media(src: Path, out_dir: Path, target: str, opts: dict) -> list[Path]:
     out = unique_path(out_dir, src.stem, target)
-    cmd = [ffmpeg_exe(), "-y", "-hide_banner", "-loglevel", "error", "-i", str(src)]
+    # Refuse files created after unique_path() and never wait for console input.
+    cmd = [ffmpeg_exe(), "-n", "-nostdin", "-hide_banner", "-loglevel", "error", "-i", str(src)]
     if target == "gif":
         fps = int(opts.get("gif_fps", 12))
         width = int(opts.get("gif_width", 480))
@@ -384,7 +385,7 @@ def convert_media(src: Path, out_dir: Path, target: str, opts: dict) -> list[Pat
     elif target == "avi":
         cmd += ["-c:v", "mpeg4", "-q:v", "3", "-c:a", "libmp3lame"]
     cmd.append(str(out))
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    r = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
     if r.returncode != 0:
         raise ConversionError(r.stderr.strip()[-500:] or "ffmpeg failed")
     return [out]
